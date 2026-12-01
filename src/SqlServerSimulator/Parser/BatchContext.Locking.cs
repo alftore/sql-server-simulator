@@ -1921,9 +1921,40 @@ internal sealed partial class BatchContext
     public void AcquireKeyFence(
         HeapTable table, KeyLockGroup group, SqlType[] commons, List<KeyFenceInterval> intervals, LockMode mode, KeyFenceKind kind, bool lookupRows)
     {
+        // The anchors are read before their locks are had, and a lock waited
+        // for may have been held by a writer that put a key into the range
+        // meanwhile, which moves the anchors: they are read again, and the
+        // new ones locked too, until a read finds the table as it locked it,
+        // as real's seek reads the page again once its lock is granted. A
+        // lock already taken stays, as every lock a SERIALIZABLE read takes
+        // does.
+        for (var reads = 1; ; reads++)
+        {
+            var heap = table.Heap;
+            var generation = Volatile.Read(ref heap.MutationGeneration);
+            if (!this.AcquireKeyFenceOnce(table, group, commons, intervals, mode, kind, lookupRows)
+                || reads == MaxKeyFenceReads
+                || (ReferenceEquals(heap, table.Heap) && Volatile.Read(ref heap.MutationGeneration) == generation))
+            {
+                return;
+            }
+        }
+    }
+
+    // How often a key fence reads its anchors again after a wait moved them;
+    // past it, a table changing that fast is left fenced as last read.
+    private const int MaxKeyFenceReads = 64;
+
+    /// <summary>
+    /// One pass of <see cref="AcquireKeyFence"/> over the anchors as they stand;
+    /// false when the table's lock escalated, which covers every key.
+    /// </summary>
+    private bool AcquireKeyFenceOnce(
+        HeapTable table, KeyLockGroup group, SqlType[] commons, List<KeyFenceInterval> intervals, LockMode mode, KeyFenceKind kind, bool lookupRows)
+    {
         var keyPart = LockManager.KeyPartOf(mode);
         if (this.EscalatedModeOf(table) is { } escalated && (escalated == LockMode.Exclusive || keyPart == LockMode.Shared))
-            return;
+            return false;
 
         var heap = table.Heap;
         var cache = HeapSeekCache.For(heap);
@@ -1939,7 +1970,7 @@ internal sealed partial class BatchContext
                 // Too many keys to lock one by one: escalate if that can be
                 // granted, else lock them all after all.
                 if (table.LockEscalation != 1 && this.TryEscalate(table, keyPart != LockMode.Shared, cap))
-                    return;
+                    return false;
                 capped = true;
                 anchors = cache.KeyLockAnchors(heap, table.StoredColumns, heap, group.Ordinals, commons,
                     interval.Lower, interval.LowerInclusive, interval.Upper, interval.UpperInclusive, int.MaxValue)!;
@@ -1978,6 +2009,7 @@ internal sealed partial class BatchContext
         }
 
         this.CountLocksForEscalation(table, acquired, exclusive: keyPart != LockMode.Shared, rowsKeyLocked: group.IsRowGroup, index: group);
+        return true;
     }
 
     /// <summary>

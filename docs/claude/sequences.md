@@ -40,6 +40,8 @@ Two consequences:
 Implementation: `BatchContext.CurrentRowStamp` is a monotonically-increasing per-row counter that the per-row iterators bump at each boundary.
 `BatchContext.SequenceRowCache` holds `(stamp, lastValue)` per sequence; `NextValueFor.Run` returns the cached value when the stamp matches, otherwise advances the sequence and updates the cache.
 
+Sessions draw from one sequence at once, each holding only its Sch-S, so every read or move of the position goes through `Sequence.Gate`: a draw, a range, `ALTER SEQUENCE` and its undo, `sys.sequences` and a backup's capture.
+
 Bump sites:
 - **Statement boundary** — dispatch loop bumps at the top of `DispatchOneStatement`, so one-shot statements (`SET @v = next value for seq`, scalar `SELECT next value for seq`, `DECLARE @v int = next value for seq`) each start a fresh stamp.
 - **`INSERT VALUES` row** — `EvaluateValuesTuples` bumps per tuple.

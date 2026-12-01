@@ -246,6 +246,8 @@ partial class DatabaseImage
                 CreateDate = sequence.CreateDate,
             });
             this.AddObject(sequence, schema);
+            // Sessions may be drawing from it as it is captured.
+            using var gate = sequence.Gate.EnterScope();
             this.Sequences.Add(new SequenceImage
             {
                 SchemaName = schema.Name,

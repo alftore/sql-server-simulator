@@ -1586,6 +1586,7 @@ partial class Simulation
                 throw SimulatedSqlException.SequenceCurrentValueOutOfRange(current.ToString(System.Globalization.CultureInfo.InvariantCulture), displayName);
         }
 
+        using var gate = sequence.Gate.EnterScope();
         var before = (sequence.StartValue, sequence.CurrentValue, sequence.Increment, sequence.MinValue, sequence.MaxValue, sequence.Cycle, sequence.CacheSize, sequence.IsExhausted, sequence.LastUsedValue);
         sequence.MinValue = newMin;
         sequence.MaxValue = newMax;
@@ -1613,7 +1614,10 @@ partial class Simulation
             sequence.RepositionAfterAlter();
         }
         RecordDdlUndo(context, () =>
-            (sequence.StartValue, sequence.CurrentValue, sequence.Increment, sequence.MinValue, sequence.MaxValue, sequence.Cycle, sequence.CacheSize, sequence.IsExhausted, sequence.LastUsedValue) = before);
+        {
+            using var undoGate = sequence.Gate.EnterScope();
+            (sequence.StartValue, sequence.CurrentValue, sequence.Increment, sequence.MinValue, sequence.MaxValue, sequence.Cycle, sequence.CacheSize, sequence.IsExhausted, sequence.LastUsedValue) = before;
+        });
         ExtendedEvents.XeObjectEvents.Note(context.Batch, ExtendedEvents.XeEventKind.ObjectAltered, sequence.Schema.Database, sequence);
         RecordDdlEvent(context, "ALTER_SEQUENCE", sequence.Schema.Name, sequence.Name, "SEQUENCE");
         SendSequenceCacheMessages(context.Batch, sequence);
