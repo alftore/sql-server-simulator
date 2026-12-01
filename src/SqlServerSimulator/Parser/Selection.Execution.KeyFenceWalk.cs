@@ -79,6 +79,12 @@ partial class Selection
         foreach (var interval in ordered)
         {
             var point = interval.UniquePoint;
+            // The one key a unique equality can find: its lock — or, on a
+            // miss, the next key's range — is had before its row is read, and
+            // so before the walk reads whether there is one, which a writer
+            // the lock waited for may have changed.
+            if (point)
+                batch.AcquireKeyFence(table, group, commons, [interval], mode, KeyFenceKind.Read, lookupRows: false);
             // A key another session's delete in flight took away is waited out
             // before the walk reads its keys, as real's seek waits on the
             // deleted key's lock: the delete may put the key back.
@@ -101,12 +107,6 @@ partial class Selection
                 keys.RemoveAt(keys.Count - 1);
                 keys = BatchContext.WithOwnWrites(table, own, ordinals, commons, keys, interval.Lower, interval.LowerInclusive, interval.Upper, interval.UpperInclusive);
                 keys.Add(beyond);
-            }
-            if (point)
-            {
-                // The one key a unique equality can find: its lock — or, on a
-                // miss, the next key's range — is had before its row is read.
-                batch.AcquireKeyFence(table, group, commons, [interval], mode, KeyFenceKind.Read, lookupRows: false);
             }
             // The page the seek lands on, which the key past the interval's
             // lock doesn't name.

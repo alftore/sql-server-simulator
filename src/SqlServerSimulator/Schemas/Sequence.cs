@@ -86,6 +86,16 @@ internal sealed class Sequence(
     public bool SpelledNumeric;
 
     /// <summary>
+    /// Held while the position — <see cref="CurrentValue"/>,
+    /// <see cref="IsExhausted"/> and <see cref="LastUsedValue"/> — is read or
+    /// moved: sessions draw from one sequence at once, holding no more than
+    /// its Sch-S, and an <see cref="Int128"/> is no atomic read, so a draw
+    /// unguarded hands two sessions the same value or reads a half-written
+    /// position as past the bound.
+    /// </summary>
+    public readonly Lock Gate = new();
+
+    /// <summary>
     /// The next value to emit from <c>NEXT VALUE FOR</c>. Initially equals
     /// <see cref="StartValue"/>; first <c>NEXT VALUE FOR</c> returns this
     /// value and then advances it by <see cref="Increment"/>. When advance
@@ -127,16 +137,42 @@ internal sealed class Sequence(
     /// increment ahead of real after any use, disagreeing with
     /// <c>last_used_value</c> where real has the two equal.</para>
     /// </summary>
-    public SqlValue CurrentValueAsVariant => this.AsDeclaredVariant(this.LastUsedValue ?? this.CurrentValue);
+    public SqlValue CurrentValueAsVariant
+    {
+        get
+        {
+            Int128 value;
+            lock (this.Gate)
+                value = this.LastUsedValue ?? this.CurrentValue;
+            return this.AsDeclaredVariant(value);
+        }
+    }
 
     /// <summary>
     /// <c>sys.sequences.last_used_value</c> as a sql_variant: NULL when the
     /// sequence has never generated a value, else the last emitted value
     /// wrapped in the sequence's declared scalar type.
     /// </summary>
-    public SqlValue LastUsedValueAsVariant => this.LastUsedValue is { } value
-        ? this.AsDeclaredVariant(value)
-        : SqlValue.Null(SqlType.SqlVariant);
+    public SqlValue LastUsedValueAsVariant
+    {
+        get
+        {
+            Int128? last;
+            lock (this.Gate)
+                last = this.LastUsedValue;
+            return last is { } value ? this.AsDeclaredVariant(value) : SqlValue.Null(SqlType.SqlVariant);
+        }
+    }
+
+    /// <summary><see cref="IsExhausted"/> as a draw left it.</summary>
+    public bool IsExhaustedNow
+    {
+        get
+        {
+            lock (this.Gate)
+                return this.IsExhausted;
+        }
+    }
 
     /// <summary>
     /// Wraps a value as a sql_variant carrying the sequence's
@@ -208,6 +244,12 @@ internal sealed class Sequence(
     /// </summary>
     public (Int128 First, Int128 Last, int Cycles) DrawRange(long size)
     {
+        lock (this.Gate)
+            return this.DrawRangeHeld(size);
+    }
+
+    private (Int128 First, Int128 Last, int Cycles) DrawRangeHeld(long size)
+    {
         if (this.IsExhausted)
             throw SimulatedSqlException.SequenceRangeExceedsLimit(this.Name);
         var increment = (System.Numerics.BigInteger)this.Increment;
@@ -256,6 +298,14 @@ internal sealed class Sequence(
     /// </summary>
     public SqlValue Advance()
     {
+        Int128 emit;
+        lock (this.Gate)
+            emit = this.AdvanceHeld();
+        return WrapAsDeclaredType(emit);
+    }
+
+    private Int128 AdvanceHeld()
+    {
         if (this.IsExhausted)
             throw SimulatedSqlException.SequenceExhausted(this.Name);
 
@@ -282,7 +332,7 @@ internal sealed class Sequence(
         {
             this.CurrentValue = next;
         }
-        return WrapAsDeclaredType(emit);
+        return emit;
     }
 
     /// <summary>

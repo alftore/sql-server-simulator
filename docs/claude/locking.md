@@ -290,6 +290,9 @@ A key the session already holds in the mode is not taken again (`LockManager.IsH
 Every conjunct considered is a top-level `AND` factor of the predicate, so every row the query can ever return satisfies it, so every row that could become a phantom carries a key inside one of the intervals — which is why the fence stays sound whichever access path the read then takes.
 A conjunct that can't be evaluated cleanly (NULL probe, cross-collation string, unpromotable pair) bounds the prefix there rather than narrowing the fence past what it can justify.
 
+The anchors are read before they are locked, so a lock that had to wait may have waited out a writer that put a key into the interval: `AcquireKeyFence` reads them again whenever the heap changed meanwhile and locks the new ones too, keeping what it took, until a read finds the table as it locked it, and the walk takes a unique equality's lock before reading whether its key is there.
+So two sessions checking one missing key `WITH (UPDLOCK, HOLDLOCK)` before inserting it serialize, and the one that waited finds the other's row (probed 2026-12-01 against SQL Server 2019).
+
 After locking an anchor on the row group, the reader tests the anchored rows' own row locks in the mode's key part (`LockManager.KeyPartOf`) — real meets another session's X on the next key as a conflict on the key lock itself, and the simulator's writers hold their X on the row.
 
 ### What a SERIALIZABLE writer takes

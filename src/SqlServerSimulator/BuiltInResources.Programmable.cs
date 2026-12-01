@@ -1008,7 +1008,7 @@ internal static partial class BuiltInResources
                 seq.LastUsedValueAsVariant,
                 SqlValue.FromByte(systemTypeId),
                 SqlValue.FromInt32(userTypeId),
-                seq.IsExhausted ? trueBit : falseBit,
+                seq.IsExhaustedNow ? trueBit : falseBit,
                 SqlValue.FromByte(precision),
                 SqlValue.FromByte(scale),
             ];
